@@ -50,3 +50,4 @@
 ## 后续贡献
 
 - [OmniForge #12](https://github.com/asny374/OmniForge/pull/12) · **已提交，待审核**。修正底栏将排队任务显示为「执行中」的问题，并优先展示正在执行的任务。三个模拟用例通过，未做 Windows 真机验证。
+- [BackupX #239](https://github.com/Awuqing/BackupX/pull/239) · **已提交，待审核**（关联 [#1](https://github.com/wanhenger/suanli-xiaxiang/issues/1)）。统一维护窗口校验为 Master 本地时区、修复绑定本机 Master 节点时差异备份退化为全量的问题，并使 CDC 仓库扫描对齐普通归档跳过目录内越界外部符号链接。macOS arm64 上 `make verify-server`、竞态测试与 `GOOS=windows GOARCH=amd64` 交叉编译通过；未做 Windows 真机、前端及容器验证。
