@@ -21,6 +21,13 @@ body:
         如果已有记录，也可以按「项目｜做了什么｜公开链接｜验证结果或进度」粘贴。
     validations:
       required: true
+  - type: textarea
+    id: replacements
+    attributes:
+      label: "替代 PR 采纳证据"
+      description: "选填。上游通过另一份 PR 采纳时，每行填写「本人原 PR | 替代 PR | 上游提交或维护者确认链接」。缺少的证据用 - 占位。只统计原 PR，请勿把替代 PR 另列为自己的成果。"
+      placeholder: |
+        https://github.com/owner/project/pull/12 | https://github.com/owner/project/pull/15 | https://github.com/owner/project/pull/12#issuecomment-123
   - type: input
     id: credit
     attributes:
@@ -36,4 +43,4 @@ body:
   - type: markdown
     attributes:
       value: |
-        有新进展时，编辑清单或用发帖账号在下面补充 PR 链接。系统会自动刷新[贡献汇总](https://github.com/wanhenger/suanli-xiaxiang/blob/main/%E8%B4%A1%E7%8C%AE%E6%88%90%E6%9E%9C%E6%B1%87%E6%80%BB.md)。维护者会另行核对非 PR 贡献和手动采纳，整理[志愿者荣誉墙](https://github.com/wanhenger/suanli-xiaxiang/blob/main/%E5%BF%97%E6%84%BF%E8%80%85%E8%8D%A3%E8%AA%89%E5%A2%99.md)。
+        有新进展时，编辑清单或用发帖账号在下面补充 PR 链接。评论补交替代 PR 证据时，每行以 `采纳证据 |` 开头。系统会自动刷新[贡献汇总](https://github.com/wanhenger/suanli-xiaxiang/blob/main/%E8%B4%A1%E7%8C%AE%E6%88%90%E6%9E%9C%E6%B1%87%E6%80%BB.md)。维护者会另行核对非 PR 贡献和无法自动确认的采纳，整理[志愿者荣誉墙](https://github.com/wanhenger/suanli-xiaxiang/blob/main/%E5%BF%97%E6%84%BF%E8%80%85%E8%8D%A3%E8%AA%89%E5%A2%99.md)。
