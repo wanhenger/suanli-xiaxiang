@@ -87,6 +87,40 @@ test("splitSections preserves ### comments inside fenced code blocks and handles
   assert.equal(splitSections("").length, 0);
 });
 
+test("issueToRequest keeps the three manually written ## fields from a post like #47", () => {
+  const body = [
+    "Project: Example",
+    "**项目或原 Issue 链接**：暂无公开仓库",
+    "## 你卡在哪里？",
+    "协作过程无法回放。",
+    "## 复现步骤、环境和已尝试的方法",
+    "三台设备轮流发消息。",
+    "## 希望得到什么帮助？",
+    "1. 提供模拟器",
+    "2. 验证重放",
+  ].join("\r\n");
+  const item = issueToRequest(makeIssue({ body }));
+  assert.equal(item.summary, "协作过程无法回放。");
+  assert.equal(item.repro, "三台设备轮流发消息。");
+  assert.equal(item.goal, "1. 提供模拟器\n2. 验证重放");
+  assert.equal(item.projectUrl, null);
+});
+
+test("## fields preserve subheadings and fenced examples alongside standard ### fields", () => {
+  const problem = "说明\n### 运行日志\n~~~md\n## 希望得到什么帮助？\n示例\n~~~";
+  const repro = "第一步\n## 附注\n第二步";
+  const parsed = parseHelpBody([
+    "## 项目或原 Issue 链接", "foo/bar",
+    "## 你卡在哪里？", problem,
+    "### 复现步骤", repro,
+    "### 希望得到什么帮助？", "复测",
+  ].join("\n"));
+  assert.equal(parsed.repo, "foo/bar");
+  assert.equal(parsed.problem, problem);
+  assert.equal(parsed.repro, repro);
+  assert.equal(parsed.goal, "复测");
+});
+
 test("parseHelpBody extracts repo from subpaths, queries, backticks, www, and trailing #", () => {
   const urls = [
     ["https://www.github.com/foo/bar", "foo/bar", "https://www.github.com/foo/bar"],
