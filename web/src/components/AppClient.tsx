@@ -3,6 +3,7 @@
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  CLAIM_BOARD_URL,
   CONTRIBUTION_FORM_URL,
   CONTRIBUTIONS_URL,
   HELP_FORM_URL,
@@ -11,7 +12,8 @@ import {
   MAIN_REPO_URL,
   SITE_URL,
 } from "@/lib/repo";
-import { SOURCE_LABEL, STATUS_LABEL, type HelpRequest, type RequestStatus } from "@/lib/types";
+import { SOURCE_LABEL, STATUS_LABEL, type HelpRequest } from "@/lib/types";
+import { cardPreview, DEFAULT_FILTER, getWallPage, type WallFilter } from "@/lib/wall";
 import { OFFICIAL_GROUPS } from "@/lib/groups";
 import { Avatar, Icon } from "./Icon";
 import { JoinGroups } from "./JoinGroups";
@@ -37,8 +39,6 @@ interface Feed {
   siteCount?: number;
 }
 
-const STATUS_ORDER: RequestStatus[] = ["open", "paired", "solved", "closed"];
-const CARDS_PER_PAGE = 6;
 const COMMENTS_PER_PAGE = 10;
 
 function Pager({ label, heading, page, pages, onChange }: {
@@ -64,6 +64,20 @@ function Pager({ label, heading, page, pages, onChange }: {
   );
 }
 
+function RequestPreview({ item, onOpen }: { item: HelpRequest; onOpen: () => void }) {
+  const { title, excerpt } = cardPreview(item);
+  return (
+    <>
+      <h3 className="card-title">
+        <a className="repo-link" href={`#a/${item.id}`} onClick={(e) => { e.preventDefault(); onOpen(); }}>
+          <span className="od-clamp-3">{title}</span>
+        </a>
+      </h3>
+      {excerpt && <p className="request od-clamp-2">{excerpt}</p>}
+    </>
+  );
+}
+
 function ext(href: string): { href: string; target: string; rel: string } {
   return { href, target: "_blank", rel: "noopener noreferrer" };
 }
@@ -76,13 +90,23 @@ export function AppClient() {
     siteCount: 0,
   });
   const [route, setRoute] = useState<Route>({ page: "home" });
-  const [filter, setFilter] = useState<"all" | RequestStatus>("all");
+  const [filter, setFilter] = useState<WallFilter>(DEFAULT_FILTER);
+  const [showGuide, setShowGuide] = useState(false);
   const [page, setPage] = useState(1);
-  function chooseFilter(value: "all" | RequestStatus) {
+  const [loaded, setLoaded] = useState(false);
+  const showCounts = loaded && !meta.sourceError;
+
+  function chooseFilter(value: WallFilter) {
     setFilter(value);
     setPage(1);
   }
-  const [loaded, setLoaded] = useState(false);
+
+  function showWall(value: WallFilter) {
+    chooseFilter(value);
+    const heading = document.getElementById("wall-title");
+    heading?.focus({ preventScroll: true });
+    heading?.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+  }
 
   // 路由同步（只认 #home 和 #a/<id>；旧的 #new / #mine 等回首页）
   useEffect(() => {
@@ -128,26 +152,17 @@ export function AppClient() {
     return () => document.removeEventListener("visibilitychange", onReturn);
   }, [refresh]);
 
-  const visible = useMemo(() => {
-    return requests.filter((r) => filter === "all" || r.status === filter);
-  }, [requests, filter]);
-  const pages = Math.ceil(visible.length / CARDS_PER_PAGE);
-  const current = Math.max(1, Math.min(pages, page));
-  const cards = visible.slice((current - 1) * CARDS_PER_PAGE, current * CARDS_PER_PAGE);
-
-  // 数据里实际出现过的状态才显示筛选按钮，避免一排空标签
-  const presentStatuses = useMemo(() => {
-    const set = new Set(requests.map((r) => r.status));
-    return STATUS_ORDER.filter((s) => set.has(s));
-  }, [requests]);
+  const { statuses, counts, cards, current, pages } = useMemo(
+    () => getWallPage(requests, filter, page), [requests, filter, page],
+  );
 
   useEffect(() => {
-    if (filter !== "all" && !presentStatuses.includes(filter)) chooseFilter("all");
-  }, [filter, presentStatuses]);
+    if (filter !== "all" && !statuses.includes(filter)) chooseFilter("all");
+  }, [filter, statuses]);
 
   return (
     <>
-      <header className="topbar">
+      <header className="topbar" id="home">
         <div className="header wrap">
           <a className="brand" href="#home" onClick={(e) => { e.preventDefault(); go("home"); }}>
             {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -174,7 +189,7 @@ export function AppClient() {
 
       <main>
         {route.page === "home" ? (
-          <div id="home">
+          <>
             <section className="hero" id="hero" aria-labelledby="slogan">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img className="meadow" src="/images/meadow.png" width="480" height="108" alt="" />
@@ -183,22 +198,16 @@ export function AppClient() {
                   <h1 id="slogan" tabIndex={-1}>
                     显卡不摸鱼，<span>算力来串门。</span>
                   </h1>
-                  <p>
-                    算力下乡 · 赛博扶贫 —— 把闲着的算力、时间和经验，用在真实的开发问题上。
-                  </p>
+                  <p>用闲着的算力、时间和经验，帮开源项目解决一个小问题。</p>
                   <div className="hero-actions">
-                    <a className="btn primary" {...ext(HELP_FORM_URL)}>
-                      <Icon name="plus" size={18} />
-                      发起求助
-                    </a>
-                    <button
-                      type="button"
-                      className="btn secondary"
-                      onClick={() => document.getElementById("wall-title")?.scrollIntoView({ behavior: "smooth" })}
-                    >
-                      看看谁在求助
+                    <button type="button" className="btn primary" onClick={() => showWall(DEFAULT_FILTER)}>
+                      我想搭把手
                       <Icon name="down" size={18} />
                     </button>
+                    <a className="btn secondary" {...ext(HELP_FORM_URL)}>
+                      <Icon name="plus" size={18} />
+                      我需要帮助
+                    </a>
                   </div>
                 </div>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -212,25 +221,35 @@ export function AppClient() {
                   求助墙
                 </h2>
                 <div className="filters" role="group" aria-label="按状态筛选">
-                  <button type="button" className="filter" aria-pressed={filter === "all"} onClick={() => chooseFilter("all")}>
-                    全部
-                  </button>
-                  {presentStatuses.map((s) => (
+                  {statuses.map((s) => (
                     <button key={s} type="button" className="filter" aria-pressed={filter === s} onClick={() => chooseFilter(s)}>
-                      {STATUS_LABEL[s]}
+                      {STATUS_LABEL[s]} {showCounts && <span>{counts[s]}</span>}
                     </button>
                   ))}
+                  <button type="button" className="filter" aria-pressed={filter === "all"} onClick={() => chooseFilter("all")}>
+                    全部 {showCounts && <span>{requests.length}</span>}
+                  </button>
                 </div>
-                <a className="btn outline" {...ext(HELP_FORM_URL)}>
-                  <Icon name="plus" size={18} />
-                  发起求助
-                </a>
+                <button type="button" className="text-link guide-toggle" aria-expanded={showGuide}
+                  aria-controls="help-guide" onClick={() => setShowGuide(!showGuide)}>
+                  <Icon name="repo" size={17} /> 新手指南 <Icon name="chevron" size={15} />
+                </button>
               </div>
 
-              <p className="wall-note" id="wall-note">
-                求助来自主仓库 <a className="text-link" {...ext(MAIN_REPO_URL)}>{MAIN_REPO}</a> 的 <code>[求助]</code> Issue
-                {meta.siteCount > 0 ? `，另有 ${meta.siteCount} 条站内早期登记` : ""}。先看名额和分工，在原帖评论首行写 <code>/认领</code>，名单确认后再开工。
-              </p>
+              <div className="help-guide" id="help-guide" hidden={!showGuide}>
+                <div>
+                  <h3>挑一件能帮的事</h3>
+                  <p>试用、复现问题、补文档都能帮上忙。先看名额和已有分工。只想补充线索，直接在原帖留言就好。</p>
+                </div>
+                <div>
+                  <h3>在原帖认领</h3>
+                  <p>发一条新评论，首行单独写 <code>/认领</code>，第二行说明分工。等名字出现在<a {...ext(CLAIM_BOARD_URL)}>认领看板</a>上再开工。</p>
+                </div>
+                <div>
+                  <h3>把结果带回来</h3>
+                  <p>名额保留 72 小时。完成后另发评论，首行写 <code>/完成</code>，下一行附交付链接和验证结果。<a {...ext(`${MAIN_REPO_URL}/blob/main/CONTRIBUTING.md`)}>查看完整规则</a></p>
+                </div>
+              </div>
 
               {meta.sourceError ? (
                 <div className="panel wall-alert" role="status">
@@ -241,42 +260,33 @@ export function AppClient() {
                 </div>
               ) : null}
 
-              {visible.length > 0 ? (
+              {!loaded && <p className="wall-note" role="status">正在读取求助…</p>}
+              {cards.length > 0 ? (
                 <div className="cards od-grid" id="cards">
                   {cards.map((item) => (
                     <article className="card" key={item.id}>
                       <div className="card-top od-row">
-                        <h3 className="repo">
-                          <Icon name="repo" size={19} />
-                          <a
-                            className="repo-link"
-                            href={`#a/${item.id}`}
-                            onClick={(e) => { e.preventDefault(); go(`a/${item.id}`); }}
-                          >
-                            <span className="od-truncate">{item.repo || "未填项目链接"}</span>
-                          </a>
-                        </h3>
+                        <p className="repo" title={item.repo || undefined}>
+                          <Icon name="repo" size={16} />
+                          <span className="od-truncate">{item.repo || "未填项目链接"}</span>
+                        </p>
                         <span className={`status ${item.status}`}>{STATUS_LABEL[item.status]}</span>
                       </div>
-                      <p className="card-source">
-                        <span className={`src-badge ${item.source}`}>{item.source === "github" ? "主仓库 Issue" : "站内登记"}</span>
-                        {item.source === "github" ? <span className="card-issue-no">#{item.issueNumber}</span> : null}
-                      </p>
-                      {item.title ? <p className="card-title od-clamp-2">{item.title}</p> : null}
-                      <p className="request od-clamp-2">{item.summary}</p>
+                      <RequestPreview item={item} onOpen={() => go(`a/${item.id}`)} />
                       <ClaimSlots item={item} />
                       <div className="card-foot">
                         <span className="by">
                           <Avatar login={item.author} image={item.authorImage} />
                           <span className="od-truncate">{item.author}</span>
                         </span>
+                        {item.source === "site" && <span className="src-badge site">站内登记</span>}
                         {item.issueUrl && item.source === "github" ? (
                           <a
                             className="issue-link"
                             {...ext(item.issueUrl)}
                             aria-label={`在 GitHub 打开 ${MAIN_REPO} 的原帖 #${item.issueNumber}`}
                           >
-                            原帖 #{item.issueNumber}
+                            <span className="src-badge github">主仓库 Issue #{item.issueNumber}</span>
                             <Icon name="external" size={16} />
                           </a>
                         ) : null}
@@ -296,15 +306,21 @@ export function AppClient() {
                 </div>
               ) : loaded && !meta.sourceError ? (
                 <div className="panel empty" id="no-results">
-                  <p>{filter === "all" ? "现在还没有求助，欢迎来发起第一条。" : "这个状态下还没有求助。"}</p>
+                  <p role="status">{filter === "all" ? "现在还没有求助，欢迎来发起第一条。" : `暂时没有「${STATUS_LABEL[filter]}」的项目。`}</p>
                   {filter !== "all" ? (
-                    <button type="button" className="text-link" onClick={() => chooseFilter("all")}>
+                    <button type="button" className="text-link" onClick={() => showWall("all")}>
                       查看全部
                     </button>
                   ) : null}
                 </div>
               ) : null}
               <Pager label="求助墙分页" heading="wall-title" page={current} pages={pages} onChange={setPage} />
+              {loaded && requests.length > 0 && (
+                <p className="wall-note">
+                  求助来自主仓库 <a {...ext(MAIN_REPO_URL)}>{MAIN_REPO}</a> 的 [求助] Issue
+                  {meta.siteCount > 0 ? `，另有 ${meta.siteCount} 条站内早期登记` : ""}。认领和讨论请回到原帖。
+                </p>
+              )}
             </section>
 
             <section className="wrap source" id="source" aria-labelledby="source-title">
@@ -365,7 +381,7 @@ export function AppClient() {
                 </a>
               </div>
             </section>
-          </div>
+          </>
         ) : route.page === "join" ? (
           <JoinGroups onBack={() => go("home")} />
         ) : (

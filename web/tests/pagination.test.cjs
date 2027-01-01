@@ -1,6 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { fetchMainRepoIssues, fetchIssueComments, listGithubRequests } = require("../build/tests/github-issues.js");
+const { DEFAULT_FILTER, getWallPage, cardPreview } = require("../build/tests/wall.js");
 
 const api = "https://api.github.com/repositories/1516612155/issues";
 
@@ -76,4 +77,33 @@ test("stop before a repeated or foreign link and never request another host", as
   for (const id of [11, 12]) assert.equal((await fetchIssueComments(id)).error, "INVALID_PAGINATION");
   assert.equal(calls.length, 3);
   assert.ok(calls.every((url) => new URL(url).origin === "https://api.github.com"));
+});
+
+test("the wall filters before paging and keeps unverified open requests visible", () => {
+  const open = Array.from({ length: 7 }, (_, id) => ({ id, status: "open" }));
+  const requests = [{ status: "closed" }, { status: "paired" }, ...open];
+  const first = getWallPage(requests, DEFAULT_FILTER, 1);
+  assert.deepEqual(first.cards, open.slice(0, 6));
+  assert.equal(first.pages, 2);
+  assert.deepEqual(first.statuses, ["open", "paired", "closed"]);
+  assert.deepEqual(getWallPage(requests, "open", 2).cards, open.slice(6));
+  assert.equal(getWallPage(requests, "closed", 2).current, 1);
+  assert.equal(getWallPage(requests, "all", 1).cards[0], requests[0]);
+});
+
+test("no open requests leaves the default filter empty until the user chooses all", () => {
+  for (const requests of [[], [{ status: "paired" }, { status: "closed" }]]) {
+    const wall = getWallPage(requests, DEFAULT_FILTER, 1);
+    assert.equal(wall.counts.open, 0);
+    assert.deepEqual(wall.cards, []);
+    assert.ok(wall.statuses.includes("open") && wall.statuses.includes("closed"));
+    assert.deepEqual(getWallPage(requests, "all", 1).cards, requests);
+  }
+});
+
+test("cards show the requested help and avoid repeating the title on older posts", () => {
+  assert.deepEqual(cardPreview({ title: "导出问题", summary: "背景", goal: "- **复测** [日历](https://example.org)" }),
+    { title: "导出问题", excerpt: "复测 日历" });
+  assert.deepEqual(cardPreview({ title: null, summary: "站内登记", goal: "" }),
+    { title: "站内登记", excerpt: "" });
 });

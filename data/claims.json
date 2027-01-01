@@ -72,20 +72,20 @@
     "through": 8226631390
   },
   "31": {
-    "count": 7,
+    "count": 10,
     "holders": [],
     "issueId": 7401294777,
     "limit": 2,
-    "open": true,
-    "through": 8250613990
+    "open": false,
+    "through": 8281768039
   },
   "43": {
-    "count": 6,
+    "count": 7,
     "holders": [],
     "issueId": 7405876728,
     "limit": 2,
-    "open": true,
-    "through": 8257893787
+    "open": false,
+    "through": 8281772889
   },
   "44": {
     "count": 3,
@@ -96,12 +96,27 @@
     "through": 8255918879
   },
   "47": {
-    "count": 1,
-    "holders": [],
+    "count": 4,
+    "holders": [
+      {
+        "comment": 8278081016,
+        "expires": "2027-01-04T09:35:53Z",
+        "login": "zmk0520",
+        "userId": 301686746
+      }
+    ],
     "issueId": 7407180718,
     "limit": 2,
     "open": true,
-    "through": 8258172957
+    "through": 8280601414
+  },
+  "54": {
+    "count": 0,
+    "holders": [],
+    "issueId": 7430781172,
+    "limit": 2,
+    "open": true,
+    "through": 0
   },
   "8": {
     "count": 7,
@@ -112,11 +127,11 @@
     "through": 8246860537
   },
   "9": {
-    "count": 2,
+    "count": 3,
     "holders": [],
     "issueId": 7376075858,
     "limit": 2,
-    "open": true,
-    "through": 8241781895
+    "open": false,
+    "through": 8281763898
   }
 }

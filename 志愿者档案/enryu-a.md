@@ -64,7 +64,7 @@
 | [sigmagamma/portl #101](https://github.com/sigmagamma/portl/pull/101) | 开放 |
 | [Smithed-MC/UX #104](https://github.com/Smithed-MC/UX/pull/104) | 开放 |
 | [SpaceXLand/client #432](https://github.com/SpaceXLand/client/pull/432) | 开放 |
-| [StefanSchubert/aquarium_IoT #10](https://github.com/StefanSchubert/aquarium_IoT/pull/10) | 开放 |
+| [StefanSchubert/aquarium_IoT #10](https://github.com/StefanSchubert/aquarium_IoT/pull/10) | 已合并 |
 | [supcik/zipserve #3](https://github.com/supcik/zipserve/pull/3) | 开放 |
 | [Sven65/TagBot #34](https://github.com/Sven65/TagBot/pull/34) | 开放 |
 | [synyx/tuwat #331](https://github.com/synyx/tuwat/pull/331) | 开放 |

@@ -15,7 +15,7 @@
 | [CURocketEngineering/Ground-Station #22](https://github.com/CURocketEngineering/Ground-Station/pull/22) | 开放 |
 | [djpetti/MALLARD #47](https://github.com/djpetti/MALLARD/pull/47) | 开放 |
 | [evanberkowitz/supervillain #179](https://github.com/evanberkowitz/supervillain/pull/179) | 开放 |
-| [ftnext/recent-state-summarizer #46](https://github.com/ftnext/recent-state-summarizer/pull/46) | 开放 |
+| [ftnext/recent-state-summarizer #46](https://github.com/ftnext/recent-state-summarizer/pull/46) | 关闭未采纳 |
 | [heiafr-isc/Data-Cockpit #102](https://github.com/heiafr-isc/Data-Cockpit/pull/102) | 开放 |
 | [langrenn-sprint/race-service #203](https://github.com/langrenn-sprint/race-service/pull/203) | 关闭未采纳 |
 | [martinfrancois/android-chrome-tabs-exporter #306](https://github.com/martinfrancois/android-chrome-tabs-exporter/pull/306) | 已合并 |
@@ -30,6 +30,6 @@
 | [rajchandra3/cgpa-calculator #42](https://github.com/rajchandra3/cgpa-calculator/pull/42) | 已合并 |
 | [sleiph/taroTI #13](https://github.com/sleiph/taroTI/pull/13) | 已合并 |
 | [SudoVim/automation-traverse #77](https://github.com/SudoVim/automation-traverse/pull/77) | 开放 |
-| [thissophie/mux-video-monitor #252](https://github.com/thissophie/mux-video-monitor/pull/252) | 开放 |
+| [thissophie/mux-video-monitor #252](https://github.com/thissophie/mux-video-monitor/pull/252) | 已合并 |
 | [Transport-for-the-North/caf.base #146](https://github.com/Transport-for-the-North/caf.base/pull/146) | 开放 |
 <!-- registration:end -->
