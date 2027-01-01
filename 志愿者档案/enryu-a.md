@@ -55,7 +55,7 @@
 | [mateusabelli/http-language-server #51](https://github.com/mateusabelli/http-language-server/pull/51) | 开放 |
 | [mdolab/baseclasses #108](https://github.com/mdolab/baseclasses/pull/108) | 关闭未采纳 |
 | [metcoder95/cloud-pine #107](https://github.com/metcoder95/cloud-pine/pull/107) | 开放 |
-| [nfischer/rainbows-lang #67](https://github.com/nfischer/rainbows-lang/pull/67) | 开放 |
+| [nfischer/rainbows-lang #67](https://github.com/nfischer/rainbows-lang/pull/67) | 已合并 |
 | [noir-lang/vscode-noir #126](https://github.com/noir-lang/vscode-noir/pull/126) | 开放 |
 | [OpenJobDescription/openjd-adaptor-runtime-for-python #294](https://github.com/OpenJobDescription/openjd-adaptor-runtime-for-python/pull/294) | 开放 |
 | [ot4i/ace-maven-plugin #22](https://github.com/ot4i/ace-maven-plugin/pull/22) | 开放 |

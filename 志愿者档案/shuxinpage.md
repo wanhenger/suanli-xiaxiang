@@ -13,5 +13,6 @@
 | [datalayer/jupyter-mcp-tools #16](https://github.com/datalayer/jupyter-mcp-tools/pull/16) | 开放 |
 | [drusifer/zipmt #7](https://github.com/drusifer/zipmt/pull/7) | 开放 |
 | [filipchristiansen/mkdocs-source-links #196](https://github.com/filipchristiansen/mkdocs-source-links/pull/196) | 开放 |
+| [mprpic/mdlint #84](https://github.com/mprpic/mdlint/pull/84) | 开放 |
 | [sbender9/signalk-fusion-stereo #34](https://github.com/sbender9/signalk-fusion-stereo/pull/34) | 开放 |
 <!-- registration:end -->
