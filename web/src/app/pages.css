@@ -77,16 +77,25 @@ input[aria-invalid=true],textarea[aria-invalid=true]{border-color:var(--error);o
 }
 
 /* ── 求助墙数据来自主仓库 Issue（双来源展示：主仓库 Issue / 站内早期登记） ───────── */
-.wall-note{margin:-8px 0 var(--lg);font-size:var(--s-sm);color:var(--muted);line-height:1.7}
-.wall-note code{font:600 12px/1.5 var(--latin);background:var(--gray-bg);color:var(--deep);border-radius:5px;padding:1px 5px}
+.wall-note{margin-top:var(--lg);text-align:center;font-size:var(--s-xs);color:var(--muted);line-height:1.7;overflow-wrap:anywhere}
+.wall-note a,.help-guide a{color:var(--deep);text-decoration:underline;text-underline-offset:3px}
+.guide-toggle{margin-left:auto;min-height:40px;gap:6px;color:var(--deep);font-size:var(--s-sm)}
+.guide-toggle[aria-expanded=true] svg:last-child{transform:rotate(180deg)}
+.help-guide{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--lg);padding:var(--lg) var(--xl);margin-bottom:var(--lg);border-radius:var(--radius);background:var(--light-green)}
+.help-guide h3{color:var(--deep);font-size:var(--s-med)}
+.help-guide p{font-size:var(--s-sm);color:var(--text);line-height:1.75;margin-top:6px}
+.help-guide code{white-space:nowrap;font-weight:700;color:var(--deep)}
 .wall-alert{margin-bottom:var(--lg);padding:var(--med) var(--lg);border-color:#f0d9a8;background:#fffbf1;color:#7a5a12;font-size:var(--s-sm)}
 .card-tags{display:inline-flex;flex:none;align-items:center;gap:6px}
-.card-source{display:flex;align-items:center;gap:6px;margin-bottom:calc(var(--u) * -1)}
-.card-issue-no{font:600 var(--s-sm)/1.5 var(--latin);color:var(--muted)}
+.card .claim-line,.card .claim-pending{margin-top:auto;font-size:var(--s-xs)}
+.card .claim-line+.card-foot,.card .claim-pending+.card-foot{margin-top:0}
+.card-foot>.src-badge{margin-left:auto}
+.card .claim-pending .text-link{font-size:inherit}
 .src-badge{display:inline-flex;align-items:center;line-height:1.5;padding:3px 8px;border-radius:6px;white-space:nowrap;font-size:12px;font-weight:600}
 .src-badge.github{color:#0b4f8a;background:#e3f0ff}
 .src-badge.site{color:var(--gray);background:var(--gray-bg)}
-.card-title{font-size:var(--s-med);font-weight:650;line-height:1.55;color:var(--headline);margin-bottom:calc(var(--u) * -1)}
+.card-title{font:700 var(--s-lg)/1.48 var(--latin);color:var(--headline)}
+.card-title a{display:block}
 .detail-title{font-size:var(--s-lg);font-weight:650;line-height:1.55;color:var(--headline);margin-top:var(--sm)}
 .detail-block{margin:var(--lg) 0;padding:var(--med) var(--lg);border:1px solid var(--line-soft);border-radius:var(--control);background:var(--page)}
 .detail-block h2{font-size:var(--s-sm);font-weight:650;color:var(--muted);margin-bottom:var(--xs)}
@@ -117,8 +126,18 @@ input[aria-invalid=true],textarea[aria-invalid=true]{border-color:var(--error);o
 .pager .btn:disabled{opacity:.45;cursor:default}
 #wall-title,#discussion{scroll-margin-top:84px}
 @media(max-width:767px){
-  .card-top{flex-wrap:wrap}.card-tags{gap:4px}.src-badge{font-size:11px;padding:2px 6px}
+  .guide-toggle{grid-area:1/2;min-height:44px}
+  .help-guide{grid-template-columns:1fr;gap:var(--sm);padding:var(--med)}
+  .card-title{font-size:17px}.card-foot{padding-top:6px}
+  .sheet .card-top{flex-wrap:wrap}.card-tags{gap:4px}.src-badge{font-size:11px;padding:2px 6px}
   .detail-cta .btn{width:100%;justify-content:center}.conv-foot .btn{width:100%;justify-content:center}
+}
+@media(max-width:420px){
+  .filters:has(:nth-child(5)) .filter span{display:none}
+}
+@media(max-width:355px){
+  .filters:has(:nth-child(4)) .filter span{display:none}
+  .filter{font-size:var(--s-xs)}
 }
 
 /* ── 加入群聊页（#join）────────────────────────────────────────────────────── */

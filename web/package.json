@@ -8,7 +8,7 @@
     "build": "next build",
     "start": "next start -p 3100",
     "typecheck": "tsc --noEmit",
-    "test": "tsc src/lib/github-issues.ts src/lib/feed.ts src/lib/groups.ts --module commonjs --target es2022 --outDir build/tests --skipLibCheck --types node,next && node --test tests/pagination.test.cjs tests/parsing-and-errors.test.cjs tests/claims.test.cjs",
+    "test": "tsc src/lib/github-issues.ts src/lib/feed.ts src/lib/groups.ts src/lib/wall.ts --module commonjs --target es2022 --outDir build/tests --skipLibCheck --types node,next && node --test tests/pagination.test.cjs tests/parsing-and-errors.test.cjs tests/claims.test.cjs",
     "db:migrate": "node scripts/migrate.mjs",
     "db:seed": "node scripts/seed.mjs"
   },

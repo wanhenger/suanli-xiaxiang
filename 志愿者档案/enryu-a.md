@@ -49,12 +49,13 @@
 | [Jay1023CN/QuotaGlass #45](https://github.com/Jay1023CN/QuotaGlass/pull/45) | 已合并 |
 | [JohT/data-restructor-js #575](https://github.com/JohT/data-restructor-js/pull/575) | 开放 |
 | [kit-data-manager/ro-crate-java #403](https://github.com/kit-data-manager/ro-crate-java/pull/403) | 开放 |
-| [kkloas/astrbot_plugin_name_fight #6](https://github.com/kkloas/astrbot_plugin_name_fight/pull/6) | 开放 · [求助 #31](https://github.com/wanhenger/suanli-xiaxiang/issues/31#issuecomment-8247269513) |
+| [kkloas/astrbot_plugin_name_fight #6](https://github.com/kkloas/astrbot_plugin_name_fight/pull/6) | 已合并 · [求助 #31](https://github.com/wanhenger/suanli-xiaxiang/issues/31#issuecomment-8247269513) |
+| [kore/portalific #17](https://github.com/kore/portalific/pull/17) | 开放 |
 | [li20240713/EQReply #9](https://github.com/li20240713/EQReply/pull/9) | 已合并 |
 | [mateusabelli/http-language-server #51](https://github.com/mateusabelli/http-language-server/pull/51) | 开放 |
 | [mdolab/baseclasses #108](https://github.com/mdolab/baseclasses/pull/108) | 关闭未采纳 |
 | [metcoder95/cloud-pine #107](https://github.com/metcoder95/cloud-pine/pull/107) | 开放 |
-| [nfischer/rainbows-lang #67](https://github.com/nfischer/rainbows-lang/pull/67) | 开放 |
+| [nfischer/rainbows-lang #67](https://github.com/nfischer/rainbows-lang/pull/67) | 已合并 |
 | [noir-lang/vscode-noir #126](https://github.com/noir-lang/vscode-noir/pull/126) | 开放 |
 | [OpenJobDescription/openjd-adaptor-runtime-for-python #294](https://github.com/OpenJobDescription/openjd-adaptor-runtime-for-python/pull/294) | 开放 |
 | [ot4i/ace-maven-plugin #22](https://github.com/ot4i/ace-maven-plugin/pull/22) | 开放 |
@@ -63,6 +64,7 @@
 | [sigmagamma/portl #101](https://github.com/sigmagamma/portl/pull/101) | 开放 |
 | [Smithed-MC/UX #104](https://github.com/Smithed-MC/UX/pull/104) | 开放 |
 | [SpaceXLand/client #432](https://github.com/SpaceXLand/client/pull/432) | 开放 |
+| [StefanSchubert/aquarium_IoT #10](https://github.com/StefanSchubert/aquarium_IoT/pull/10) | 已合并 |
 | [supcik/zipserve #3](https://github.com/supcik/zipserve/pull/3) | 开放 |
 | [Sven65/TagBot #34](https://github.com/Sven65/TagBot/pull/34) | 开放 |
 | [synyx/tuwat #331](https://github.com/synyx/tuwat/pull/331) | 开放 |
