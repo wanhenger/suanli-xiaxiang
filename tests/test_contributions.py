@@ -1,4 +1,5 @@
 from pathlib import Path
+import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -341,6 +342,94 @@ class RegistryTests(unittest.TestCase):
             target["commits"]["totalCount"] = 1
             both[other] = sync.Pull("Org/Project", 14, "ann", "MERGED")
             self.assertFalse(sync.check_replacements({KEY: {14}}, both))
+
+    def test_evidence_graphql_failures_do_not_stop_other_repositories_or_base_stats(self):
+        for error in (RuntimeError("query failed"), subprocess.TimeoutExpired("gh", 10)):
+            repo = "org/another"
+            second = sync.Pull(repo, 12, "ann", "CLOSED", 13)
+            first = sync.Pull("Org/Project", 12, "ann", "CLOSED", 13)
+            merged = sync.Pull("Org/Project", 17, "ann", "MERGED")
+            r = sync.Registry()
+            r.issue(issue(f"{URL}\n{URL.replace('Project', 'Another')}\n{URL[:-2]}17"), [])
+
+            def evidence(keys, fields):
+                if second.key in keys:
+                    raise error
+                return [(k, k[0], proof("CLOSED" if k == KEY else "MERGED", ("abc", "ann"))) for k in keys]
+
+            with self.subTest(error=error), patch.object(sync, "pull_data", side_effect=evidence):
+                upstream = {p.key: p for p in (first, second, merged)}
+                _, total = sync.verify(r, upstream, {})
+                self.assertEqual({k: p.state for k, p in total.items()},
+                                 {KEY: "MANUAL", second.key: "PENDING", merged.key: "MERGED"})
+
+    def test_failed_evidence_batch_does_not_skip_later_batches_in_same_repository(self):
+        originals = [(KEY[0], n) for n in range(1, 30, 2)]
+        total = {k: sync.Pull(k[0], k[1], "ann", "CLOSED") for k in originals}
+        candidates = {k: {k[1] + 1} for k in originals}
+
+        def evidence(keys, fields):
+            if originals[0] in keys:
+                raise RuntimeError("batch unavailable")
+            return [(k, k[0], proof("CLOSED" if k in total else "MERGED", ("abc", "ann"))) for k in keys]
+
+        with patch.object(sync, "pull_data", side_effect=evidence):
+            result = sync.check_replacements(candidates, total)
+        self.assertNotIn(originals[0], result)
+        self.assertIn(originals[-1], result)
+
+    def test_replacement_outages_keep_only_matching_verified_evidence_and_recheck(self):
+        other = (KEY[0], 13)
+        data = [(KEY, KEY[0], proof("CLOSED", ("old", "ann"))),
+                (other, KEY[0], proof("MERGED", ("new", "ann"), author="bob"))]
+
+        def refresh(report, files, number=13, graphql=None):
+            r = sync.Registry()
+            evidence = f"采纳证据 | {URL} | https://github.com/org/project/pull/{number} | -"
+            r.issue(issue(URL + "\n" + evidence), [issue(evidence)])
+            r.issue(issue(evidence, 9), [])
+            with patch.object(sync, "pull_data", return_value=data, side_effect=graphql), \
+                    patch.object(sync, "api", side_effect=files):
+                out, headline = sync.render(r, live("CLOSED"), report, HOME)
+            self.assertIn("1 份 PR", headline)
+            self.assertEqual(out["志愿者档案/ann.md"].count(URL), 1)
+            self.assertEqual(set(sync.last_known(out[sync.REPORT])), {("ann", KEY)})
+            return out[sync.REPORT]
+
+        valid = refresh(REPORT, [[file_change()], [file_change(50)]])
+        self.assertIn("手动采纳（1）", valid)
+        timeout = subprocess.TimeoutExpired("gh", 10)
+        failed = refresh(valid, [[file_change()], RuntimeError("REST unavailable")])
+        again = refresh(failed, None, graphql=timeout)
+        for report in (failed, again):
+            self.assertIn("手动采纳（1）", report)
+            self.assertIn("保留上次已核实的采纳", report)
+            self.assertIn("[#13](https://github.com/org/project/pull/13)", report)
+            self.assertIn("1 份获采纳", report)
+        first = refresh(REPORT, timeout)
+        changed = refresh(valid, None, number=15, graphql=timeout)
+        unlinked = refresh(valid.replace("### 已核实的替代 PR", "### 待人工核对"), timeout)
+        conflict = refresh(again, [[file_change()], [file_change(name="other.py")]])
+        for report in (first, changed, unlinked, conflict):
+            self.assertIn("采纳待核对（1）", report)
+            self.assertIn("0 份获采纳", report)
+            self.assertNotIn("### 已核实的替代 PR", report)
+        self.assertEqual(refresh(conflict, [[file_change()], [file_change(50)]]), valid)
+
+    def test_outage_evidence_survives_base_unavailability_but_cannot_transfer_between_users(self):
+        self.r.issue(issue(f"采纳证据 | {URL} | {URL}3 | -"), [])
+        data = [(key, KEY[0], proof(state, ("abc", "ann")))
+                for key, state in ((KEY, "CLOSED"), ((KEY[0], 123), "MERGED"))]
+        with patch.object(sync, "pull_data", return_value=data):
+            out, _ = sync.render(self.r, live("CLOSED"), REPORT, HOME)
+        missing, _ = sync.render(self.r, {}, out[sync.REPORT], HOME)
+        self.assertIn("[#123](https://github.com/org/project/pull/123)", missing[sync.REPORT])
+        other = sync.Registry()
+        other.issue(issue(f"采纳证据 | {URL} | {URL}3 | -", login="Bob"), [])
+        with patch.object(sync, "pull_data", side_effect=RuntimeError("query failed")):
+            changed, _ = sync.render(other, live("CLOSED", "bob"), missing[sync.REPORT], HOME)
+        self.assertIn("采纳待核对（1）", changed[sync.REPORT])
+        self.assertNotIn("### 已核实的替代 PR", changed[sync.REPORT])
 
     def test_rename_old_and_new_urls(self):
         self.r.issue(issue(URL + "\n" + URL.replace("Org/", "New/")), [])

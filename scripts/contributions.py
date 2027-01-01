@@ -16,6 +16,7 @@ REPORT = "贡献成果汇总.md"
 PROFILES = "志愿者档案"
 WALL = "志愿者荣誉墙.md"
 LABEL = "志愿贡献"
+PULL_BATCH_SIZE = 25
 STATES = {"MERGED": "已合并", "MANUAL": "手动采纳", "OPEN": "开放",
           "CLOSED": "关闭未采纳", "PENDING": "采纳待核对"}
 LOGIN = r"[A-Za-z0-9][A-Za-z0-9-]{0,38}"
@@ -257,6 +258,7 @@ class Pull:
     author: str
     state: str
     closed_by: int = 0
+    adopted_by: int = 0
 
     @property
     def key(self):
@@ -268,8 +270,8 @@ class Pull:
 
 def pull_data(keys, fields):
     """Batch public metadata requests. Never translate an API failure to CLOSED."""
-    for start in range(0, len(keys), 25):
-        batch = keys[start:start + 25]
+    for start in range(0, len(keys), PULL_BATCH_SIZE):
+        batch = keys[start:start + PULL_BATCH_SIZE]
         queries = []
         for i, (repo, number) in enumerate(batch):
             owner, name = repo.split("/")
@@ -356,27 +358,52 @@ def matches_replacement(original, other, data):
     return False
 
 
-def check_replacements(candidates, total):
+def replacement_data(keys):
+    """Keep optional evidence failures local to one repository and batch."""
+    fields = """baseRefName createdAt changedFiles
+        commits(first:20){totalCount nodes{commit{oid author{user{login}}}}}"""
+    grouped = defaultdict(list)
+    for key in sorted(keys):
+        grouped[key[0]].append(key)
+    data, failed = {}, set()
+    for group in grouped.values():
+        for start in range(0, len(group), PULL_BATCH_SIZE):
+            batch = group[start:start + PULL_BATCH_SIZE]
+            try:
+                for key, name, pr in pull_data(batch, fields):
+                    if key[0] == name.lower():
+                        data[key] = pr
+            except (RuntimeError, subprocess.TimeoutExpired):
+                failed.update(set(batch) - data.keys())
+    return data, failed
+
+
+def check_replacements(candidates, total, known=None, unavailable=None):
     """Fetch evidence only for verified, closed originals. Never register the replacement."""
     pairs = {}
     for key, numbers in candidates.items():
         numbers = numbers - {0, key[1]}
         if len(numbers) == 1:
             pairs[key] = (key[0], next(iter(numbers)))
-    keys = sorted(set(pairs) | set(pairs.values()))
-    fields = """baseRefName createdAt changedFiles
-        commits(first:20){totalCount nodes{commit{oid author{user{login}}}}}"""
-    data = {k: pr for k, name, pr in pull_data(keys, fields) if k[0] == name.lower()}
+    data, failed = replacement_data(set(pairs) | set(pairs.values()))
     verified = {}
     for key, other in pairs.items():
         if other in total and total[other].author == total[key].author:
             continue  # The same author already has credit for the merged PR.
         try:
-            if matches_replacement(total[key], other, data):
-                verified[key] = other
+            match = (None if key in failed or other in failed
+                     else matches_replacement(total[key], other, data))
         except (RuntimeError, subprocess.TimeoutExpired):
-            # Unavailable file evidence is not proof of adoption.
-            continue
+            match = None
+        if match is None:
+            # Only an outage can reuse the same author's verified pair. A
+            # successful query with conflicting evidence must supersede it.
+            if unavailable is not None:
+                unavailable.add(key)
+            prior = (known or {}).get((total[key].author, key))
+            match = prior and prior.state == "MANUAL" and prior.adopted_by == other[1]
+        if match:
+            verified[key] = other
     uses = Counter((total[key].author, other) for key, other in verified.items())
     return {key: other for key, other in verified.items() if uses[total[key].author, other] == 1}
 
@@ -463,7 +490,13 @@ def sync_archives(registry, by_user, upstream):
 
 
 def last_known(report):
-    """Read only the previously generated progress lists, never stories in the report."""
+    """Join verified pairs to generated progress, never to stories or pending links."""
+    adopted = {}
+    rows = section(report, "stats").partition("### 已核实的替代 PR\n")[2].split("\n### ", 1)[0]
+    for line in rows.splitlines():
+        refs = list(links(line))
+        if len(refs) == 2 and refs[0][0] == refs[1][0] and " 经 [#" in line:
+            adopted[refs[0]] = refs[1][1]
     known = {}
     user = None
     for line in section(report, "progress").splitlines():
@@ -474,6 +507,8 @@ def last_known(report):
             if user and line.startswith(f"- **{name}（"):
                 for project, number in PR.findall(line):
                     pull = Pull(project, int(number), user, state)
+                    if state == "MANUAL" and pull.key in adopted:
+                        pull = replace(pull, adopted_by=adopted[pull.key])
                     known[user, pull.key] = pull
     return known
 
@@ -510,10 +545,18 @@ def verify(registry, upstream, known):
                 by_user[user][pr.key] = total[pr.key] = pr
     for key in manual:
         candidates.pop(key, None)
-    registry.adoptions = check_replacements(candidates, total)
+    unavailable = set()
+    registry.adoptions = check_replacements(candidates, total, known, unavailable)
     registry.pending.clear()
+    for key, pr in total.items():
+        if pr.adopted_by and key not in manual:
+            # The base lookup also keeps last-known PRs during an outage.
+            registry.adoptions[key] = (key[0], pr.adopted_by)
     for key in manual | candidates.keys():
         pr = total[key]
+        if key in unavailable and not registry.people[pr.author].hidden:
+            status = "保留上次已核实的采纳" if key in registry.adoptions else "暂未确认采纳"
+            registry.pending.add(f"{pr.link()} 采纳证据暂时无法查询，{status}，下次同步重试。")
         if key in manual or key in registry.adoptions:
             total[key] = replace(pr, state="MANUAL")
             continue
