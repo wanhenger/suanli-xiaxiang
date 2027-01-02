@@ -88,18 +88,27 @@ function isTemplateHeading(heading: string): boolean {
   return HELP_TEMPLATE_HEADINGS.some((prefix) => heading.startsWith(prefix));
 }
 
-/** 把 `### 标题` 分段的 Issue 正文拆成 { 标题: 内容 }，跳过围栏代码块里的 `###` 注释 */
+/** 解析表单的 `###` 分段，兼容手写求助用 `##` 标注的同名字段。 */
 export function splitSections(body: string): Array<{ heading: string; content: string }> {
   const out: Array<{ heading: string; content: string }> = [];
-  let cur: { heading: string; lines: string[] } | null = null;
+  let cur: { level: number; heading: string; lines: string[] } | null = null;
   let fence: { char: string; len: number } | null = null;
   for (const line of body.replace(/\r\n?/g, "\n").split("\n")) {
-    const m = line.match(/^###\s+(.+?)\s*$/);
-    if (m && (!fence || isTemplateHeading(m[1]))) {
-      fence = null;
-      if (cur) out.push({ heading: cur.heading, content: cur.lines.join("\n").trim() });
-      cur = { heading: m[1], lines: [] };
-      continue;
+    const m = line.match(/^(#{2,3})\s+(.+?)\s*$/);
+    if (m) {
+      const level = m[1].length;
+      const heading = m[2];
+      const field = isTemplateHeading(heading);
+      // 二级字段内保留普通三级小标题。只有表单的三级字段能结束未闭合的代码块。
+      const startsSection = level === 2
+        ? !fence && field
+        : field || (!fence && cur?.level !== 2);
+      if (startsSection) {
+        fence = null;
+        if (cur) out.push({ heading: cur.heading, content: cur.lines.join("\n").trim() });
+        cur = { level, heading, lines: [] };
+        continue;
+      }
     }
     if (fence) {
       const close = line.match(/^\s{0,3}(`{3,}|~{3,})\s*$/);
