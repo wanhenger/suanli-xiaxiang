@@ -2,7 +2,7 @@
 
 import argparse
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import json
 import os
 from pathlib import Path
@@ -16,7 +16,9 @@ REPORT = "贡献成果汇总.md"
 PROFILES = "志愿者档案"
 WALL = "志愿者荣誉墙.md"
 LABEL = "志愿贡献"
-STATES = {"MERGED": "已合并", "MANUAL": "手动采纳", "OPEN": "开放", "CLOSED": "关闭未采纳"}
+PULL_BATCH_SIZE = 25
+STATES = {"MERGED": "已合并", "MANUAL": "手动采纳", "OPEN": "开放",
+          "CLOSED": "关闭未采纳", "PENDING": "采纳待核对"}
 LOGIN = r"[A-Za-z0-9][A-Za-z0-9-]{0,38}"
 PROJECT = rf"https://github\.com/({LOGIN}/[A-Za-z0-9_.-]{{1,100}})"
 PR = re.compile(PROJECT + r"/pull/([1-9][0-9]{0,9})(?![a-zA-Z0-9_-])", re.I)
@@ -47,6 +49,38 @@ def feedback_ids(text):
     return {(repo.lower(), cid) for repo, cid in COMMENT.findall(text)}
 
 
+def pr_cell(value):
+    url = re.split(r"[?#]", value, 1)[0].rstrip("/")
+    return next(links(url), None) if PR.fullmatch(url) else None
+
+
+def registration_lines(text, person):
+    """Keep the original PR as the only claim. All evidence is untrusted."""
+    evidence = False
+    previous = None
+    for line in text.splitlines():
+        if line.startswith("### "):
+            evidence = line.strip() == "### 替代 PR 采纳证据"
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if evidence or cells[0] == "采纳证据":
+            if cells[0] == "采纳证据":
+                cells = cells[1:]
+            original = pr_cell(cells[0]) if cells else None
+            if original:
+                other = pr_cell(cells[1]) if len(cells) > 1 else None
+                valid = other and other[0] == original[0] and other != original
+                person.replacements[original].add(other[1] if valid else 0)
+                yield f"https://github.com/{original[0]}/pull/{original[1]}"
+        elif previous and cells[0] == "当前状态" and "采纳证据" in line:
+            # Older two-row forms give the replacement as a local #number.
+            hint = re.search(r"维护者在\s*`?#([1-9][0-9]{0,9})(?![0-9])", line)
+            number = int(hint[1]) if hint else 0
+            person.replacements[previous].add(number if number <= 2147483647 else 0)
+        else:
+            yield line
+        previous = pr_cell(cells[1]) if len(cells) == 2 and cells[0] == "成果链接" else None
+
+
 def nickname(text, login):
     name = text.strip()
     if name != "_No response_" and re.fullmatch(r"[\w .·-]{1,40}", name):
@@ -64,12 +98,15 @@ class Volunteer:
     hidden: bool = False
     recorded: set = field(default_factory=set)
     replies: dict = field(default_factory=lambda: defaultdict(set))
+    replacements: dict = field(default_factory=lambda: defaultdict(set))
 
 
 class Registry:
     def __init__(self):
         self.people = {}
         self.manual = set()
+        self.adoptions = {}
+        self.pending = set()
         self.review = set()
         self.feedback = defaultdict(set)
         self.archives = {}
@@ -108,7 +145,7 @@ class Registry:
                 if "<!-- manual-adoption -->" in line:
                     if not re.search(r"/commit/[0-9a-f]{7,40}|#issuecomment-\d+", line):
                         raise ValueError(f"Missing adoption evidence: {key}")
-                    self.manual.add(key)
+                    self.manual.add((user, key))
 
     def issue(self, issue, comments):
         login = (issue.get("user") or {}).get("login", "")
@@ -127,7 +164,7 @@ class Registry:
         for comment in comments:
             if (comment.get("user") or {}).get("login", "").lower() == user:
                 parts.append(comment.get("body") or "")
-        text = "\n".join(parts)
+        text = "\n".join(line for part in parts for line in registration_lines(part, person))
         claims = set(links(text))
         # Evidence on a PR row is often repeated in a follow-up comment.
         feedback, supporting = set(), set()
@@ -220,6 +257,8 @@ class Pull:
     number: int
     author: str
     state: str
+    closed_by: int = 0
+    adopted_by: int = 0
 
     @property
     def key(self):
@@ -229,18 +268,17 @@ class Pull:
         return f"[{self.project} #{self.number}](https://github.com/{self.project}/pull/{self.number})"
 
 
-def lookup(keys):
+def pull_data(keys, fields):
     """Batch public metadata requests. Never translate an API failure to CLOSED."""
-    found = {}
-    for start in range(0, len(keys), 25):
-        batch = keys[start:start + 25]
+    for start in range(0, len(keys), PULL_BATCH_SIZE):
+        batch = keys[start:start + PULL_BATCH_SIZE]
         queries = []
         for i, (repo, number) in enumerate(batch):
             owner, name = repo.split("/")
             queries.append(
                 f'p{i}:repository(owner:{json.dumps(owner)},name:{json.dumps(name)})'
                 '{isPrivate nameWithOwner '
-                f'pullRequest(number:{number}){{author{{login}} state}}}}'
+                f'pullRequest(number:{number}){{author{{login}} state {fields}}}}}'
             )
         payload = api("graphql", "--input", "-", data=json.dumps({"query": "query {" + "\n".join(queries) + "}"}))
         for error in payload.get("errors", []):
@@ -253,9 +291,121 @@ def lookup(keys):
             pr = repo["pullRequest"]
             if pr["state"] not in ("OPEN", "CLOSED", "MERGED"):
                 raise ValueError("Unknown upstream PR state")
-            author = (pr["author"] or {}).get("login", "").lower()
-            found[key] = Pull(repo["nameWithOwner"], key[1], author, pr["state"])
+            yield key, repo["nameWithOwner"], pr
+
+
+def lookup(keys):
+    found = {}
+    fields = """timelineItems(last:1,itemTypes:[CLOSED_EVENT]){
+        nodes{... on ClosedEvent{closer{... on PullRequest{number repository{nameWithOwner}}}}}}"""
+    for key, project, pr in pull_data(keys, fields):
+        events = pr["timelineItems"]["nodes"]
+        closer = (events[0].get("closer") or {}) if events else {}
+        same_repo = closer.get("repository", {}).get("nameWithOwner") == project
+        author = (pr["author"] or {}).get("login", "").lower()
+        found[key] = Pull(project, key[1], author, pr["state"], closer["number"] if same_repo else 0)
     return found
+
+
+def text_patch(key, pr):
+    """Compare complete small text patches, ignoring only hunk start positions."""
+    if not 0 < pr["changedFiles"] <= 100:
+        return None
+    files = api(f"repos/{key[0]}/pulls/{key[1]}/files?per_page=100")
+    if len(files) != pr["changedFiles"]:
+        return None
+    result = {}
+    for f in files:
+        patch = f.get("patch") or ""
+        if f["status"] not in ("added", "modified", "removed") or not patch.startswith("@@ "):
+            return None
+        if not (f["additions"] or f["deletions"]):
+            return None
+        if patch.count("\n+") != f["additions"] or patch.count("\n-") != f["deletions"]:
+            return None
+        normalized = re.sub(r"^@@ -\d+(,\d+)? \+\d+(,\d+)? @@", r"@@ -\1 +\2 @@", patch, flags=re.M)
+        result[f["filename"]] = (f["status"], normalized)
+    return result
+
+
+def matches_replacement(original, other, data):
+    source, target = data.get(original.key), data.get(other)
+    if not source or not target or source["state"] != "CLOSED" or target["state"] != "MERGED":
+        return False
+    if (source["baseRefName"] != target["baseRefName"] or target["createdAt"] < source["createdAt"]
+            or (source["author"] or {}).get("login", "").lower() != original.author):
+        return False
+
+    # Check every original commit, not just a shared base or one matching author.
+    def commits(pr):
+        items = pr["commits"]
+        if len(items["nodes"]) != items["totalCount"]:
+            return []
+        return [node["commit"] for node in items["nodes"]]
+
+    def owned(commit):
+        author = (commit["author"] or {}).get("user") or {}
+        return author.get("login", "").lower() == original.author
+
+    before, after = commits(source), commits(target)
+    if not before or not after or not all(map(owned, before)):
+        return False
+    if {c["oid"] for c in before} <= {c["oid"] for c in after if owned(c)}:
+        return True
+    if len(before) == len(after) == 1 and owned(after[0]):
+        patch = text_patch(original.key, source)
+        return bool(patch and patch == text_patch(other, target))
+    return False
+
+
+def replacement_data(keys):
+    """Keep optional evidence failures local to one repository and batch."""
+    fields = """baseRefName createdAt changedFiles
+        commits(first:20){totalCount nodes{commit{oid author{user{login}}}}}"""
+    grouped = defaultdict(list)
+    for key in sorted(keys):
+        grouped[key[0]].append(key)
+    data, failed = {}, set()
+    for group in grouped.values():
+        for start in range(0, len(group), PULL_BATCH_SIZE):
+            batch = group[start:start + PULL_BATCH_SIZE]
+            try:
+                for key, name, pr in pull_data(batch, fields):
+                    if key[0] == name.lower():
+                        data[key] = pr
+            except (RuntimeError, subprocess.TimeoutExpired):
+                failed.update(set(batch) - data.keys())
+    return data, failed
+
+
+def check_replacements(candidates, total, known=None, unavailable=None):
+    """Fetch evidence only for verified, closed originals. Never register the replacement."""
+    pairs = {}
+    for key, numbers in candidates.items():
+        numbers = numbers - {0, key[1]}
+        if len(numbers) == 1:
+            pairs[key] = (key[0], next(iter(numbers)))
+    data, failed = replacement_data(set(pairs) | set(pairs.values()))
+    verified = {}
+    for key, other in pairs.items():
+        if other in total and total[other].author == total[key].author:
+            continue  # The same author already has credit for the merged PR.
+        try:
+            match = (None if key in failed or other in failed
+                     else matches_replacement(total[key], other, data))
+        except (RuntimeError, subprocess.TimeoutExpired):
+            match = None
+        if match is None:
+            # Only an outage can reuse the same author's verified pair. A
+            # successful query with conflicting evidence must supersede it.
+            if unavailable is not None:
+                unavailable.add(key)
+            prior = (known or {}).get((total[key].author, key))
+            match = prior and prior.state == "MANUAL" and prior.adopted_by == other[1]
+        if match:
+            verified[key] = other
+    uses = Counter((total[key].author, other) for key, other in verified.items())
+    return {key: other for key, other in verified.items() if uses[total[key].author, other] == 1}
 
 
 def section(text, name, replacement=None):
@@ -340,7 +490,13 @@ def sync_archives(registry, by_user, upstream):
 
 
 def last_known(report):
-    """Read only the previously generated progress lists, never stories in the report."""
+    """Join verified pairs to generated progress, never to stories or pending links."""
+    adopted = {}
+    rows = section(report, "stats").partition("### 已核实的替代 PR\n")[2].split("\n### ", 1)[0]
+    for line in rows.splitlines():
+        refs = list(links(line))
+        if len(refs) == 2 and refs[0][0] == refs[1][0] and " 经 [#" in line:
+            adopted[refs[0]] = refs[1][1]
     known = {}
     user = None
     for line in section(report, "progress").splitlines():
@@ -351,12 +507,15 @@ def last_known(report):
             if user and line.startswith(f"- **{name}（"):
                 for project, number in PR.findall(line):
                     pull = Pull(project, int(number), user, state)
+                    if state == "MANUAL" and pull.key in adopted:
+                        pull = replace(pull, adopted_by=adopted[pull.key])
                     known[user, pull.key] = pull
     return known
 
 
 def verify(registry, upstream, known):
     by_user, total = defaultdict(dict), {}
+    manual, candidates = set(), defaultdict(set)
     for user, person in registry.people.items():
         for key in sorted(person.claims | person.replies.keys()):
             pr = upstream.get(key)
@@ -376,9 +535,41 @@ def verify(registry, upstream, known):
             if note and not person.hidden:
                 registry.review.add(f"{user} · {key[0]} #{key[1]}，{note}。")
             if pr and pr.key[0] != REPO:
-                if pr.state != "MERGED" and key in registry.manual:
-                    pr = Pull(pr.project, pr.number, pr.author, "MANUAL")
+                if (user, key) in registry.manual and pr.state != "MERGED":
+                    manual.add(pr.key)
+                if pr.state == "CLOSED" and key in upstream and pr.author == user:
+                    if pr.closed_by:
+                        candidates[pr.key].add(pr.closed_by)
+                    elif key in person.replacements:
+                        candidates[pr.key].update(person.replacements[key])
                 by_user[user][pr.key] = total[pr.key] = pr
+    for key in manual:
+        candidates.pop(key, None)
+    unavailable = set()
+    registry.adoptions = check_replacements(candidates, total, known, unavailable)
+    registry.pending.clear()
+    for key, pr in total.items():
+        if pr.adopted_by and key not in manual:
+            # The base lookup also keeps last-known PRs during an outage.
+            registry.adoptions[key] = (key[0], pr.adopted_by)
+    for key in manual | candidates.keys():
+        pr = total[key]
+        if key in unavailable and not registry.people[pr.author].hidden:
+            status = "保留上次已核实的采纳" if key in registry.adoptions else "暂未确认采纳"
+            registry.pending.add(f"{pr.link()} 采纳证据暂时无法查询，{status}，下次同步重试。")
+        if key in manual or key in registry.adoptions:
+            total[key] = replace(pr, state="MANUAL")
+            continue
+        total[key] = replace(pr, state="PENDING")
+        person = registry.people[pr.author]
+        if not person.hidden:
+            refs = [f"[替代 PR #{n}](https://github.com/{key[0]}/pull/{n})"
+                    for n in sorted(candidates[key] - {0, key[1]})]
+            refs += [f"[登记 #{n}]({HOME}/issues/{n})" for n in person.issues]
+            registry.pending.add(f"{pr.link()} 采纳待核对。{' · '.join(refs)}")
+    for records in by_user.values():
+        for key in records:
+            records[key] = total[key]
     return by_user, total
 
 
@@ -404,7 +595,7 @@ def other_contributions(report):
 
 def review_notes(registry, report):
     """Only curated records resolve prompts. A link alone never grants credit."""
-    notes = set(registry.review)
+    notes = registry.review | registry.pending
     known = defaultdict(set)
     for user, (_, text) in registry.archives.items():
         known[user].update(feedback_ids(without_registration(text)))
@@ -490,11 +681,11 @@ def render(registry, upstream, report, readme, wall=None):
     local_home = f"和{community_note}({REPORT}#社区建设)" if community else ""
     overview = [
         headline + f"另有 [**{len(other)} 项其他贡献**](#通过其他方式交付的贡献){local_report}。",
-        "", "| 上游 PR | 已合并 | 手动采纳 | 开放 | 关闭未采纳 |",
-        "| ---: | ---: | ---: | ---: | ---: |", f"| {counts(total)} |", "",
+        "", "| 上游 PR | 已合并 | 手动采纳 | 开放 | 关闭未采纳 | 采纳待核对 |",
+        "| ---: | ---: | ---: | ---: | ---: | ---: |", f"| {counts(total)} |", "",
         "## 按志愿者查明细", "",
-        "| 志愿者 | 贡献记录 | 上游 PR | 已合并 | 手动采纳 | 开放 | 关闭未采纳 |",
-        "| --- | --- | ---: | ---: | ---: | ---: | ---: |",
+        "| 志愿者 | 贡献记录 | 上游 PR | 已合并 | 手动采纳 | 开放 | 关闭未采纳 | 采纳待核对 |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     details = []
     for user, person in registry.people.items():
@@ -511,16 +702,23 @@ def render(registry, upstream, report, readme, wall=None):
         if user in builders:
             refs.append("[社区建设](#社区建设)")
         refs.extend(f"[#{n}]({HOME}/issues/{n})" for n in person.issues)
-        stats = counts(by_user[user]) if by_user[user] else "— | — | — | — | —"
+        stats = counts(by_user[user]) if by_user[user] else " | ".join(["—"] * (1 + len(STATES)))
         overview.append(f"| [{person.name}](https://github.com/{user}) | {' · '.join(refs)} | {stats} |")
     notes = review_notes(registry, report)
+    visible = {key for user, records in by_user.items() if not registry.people[user].hidden for key in records}
+    adopted = []
+    for key in sorted(visible & registry.adoptions.keys()):
+        repo, number = registry.adoptions[key]
+        adopted.append(f"- {total[key].link()} 经 [#{number}](https://github.com/{repo}/pull/{number}) 采纳。")
+    if adopted:
+        overview.extend(["", "### 已核实的替代 PR", ""] + adopted)
     if notes:
         overview.extend(["", "### 待人工核对", ""] + ["- " + item for item in sorted(notes)])
     report = section(report, "stats", "\n".join(overview))
     report = section(report, "progress", "\n\n".join(details))
     intro = (
         headline + f"其中 {c['MERGED']} 份已合并、{c['MANUAL']} 份由维护者手动采纳，"
-        f"另有 {c['OPEN']} 份开放、{c['CLOSED']} 份关闭未采纳。"
+        f"另有 {c['OPEN']} 份开放、{c['CLOSED']} 份关闭未采纳、{c['PENDING']} 份采纳待核对。"
         f"另记录了 {len(other)} 项补丁、复现、测试与评审等贡献{local_home}。"
         f"[查看明细和统计说明]({REPORT})"
     )

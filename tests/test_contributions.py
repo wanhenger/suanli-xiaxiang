@@ -1,4 +1,5 @@
 from pathlib import Path
+import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -38,6 +39,18 @@ def issue(body=URL, number=3, login="Ann"):
 
 def live(state="OPEN", author="ann"):
     return {KEY: sync.Pull("Org/Project", 12, author, state)}
+
+
+def proof(state, *commits, author="ann", **fields):
+    nodes = [{"commit": {"oid": oid, "author": {"user": {"login": user}}}} for oid, user in commits]
+    return {"state": state, "author": {"login": author}, "baseRefName": "main",
+            "createdAt": "2026-12-31T08:00:00Z", "changedFiles": 1,
+            "commits": {"nodes": nodes, "totalCount": len(nodes)}, **fields}
+
+
+def file_change(start=1, name="app.py"):
+    return {"filename": name, "status": "modified", "additions": 1, "deletions": 1,
+            "patch": f"@@ -{start},2 +{start},2 @@ def run():\n context\n-old\n+new"}
 
 
 class RegistryTests(unittest.TestCase):
@@ -176,6 +189,247 @@ class RegistryTests(unittest.TestCase):
         for upstream, expected in [("CLOSED", "MANUAL"), ("MERGED", "MERGED")]:
             _, total = sync.verify(self.r, live(upstream), {})
             self.assertEqual(total[KEY].state, expected)
+
+    def test_existing_batch_evidence_matches_exact_and_rebased_commits(self):
+        # Public PR numbers and commit IDs, with synthetic file contents.
+        login = "MingTao-James"
+        drop = "martinfrancois/dropbox-duplicate-file-finder"
+        whisper = "martinfrancois/whisper-job-server"
+        rows, upstream = [], {}
+        for repo, old, new, sha in [
+            (drop, 59, 63, "93d2c9204aac93c5f8fee509f4487c62abd365b9"),
+            (whisper, 124, 127, "11e3d96e76cceaaf8998c9bc4056a9aa3706b08e"),
+        ]:
+            rows.extend([f"| 成果链接 | https://github.com/{repo}/pull/{old} |",
+                         f"| 当前状态 | 原 PR `#{old}` 关闭。维护者在 `#{new}` 保留署名。"
+                         f" 采纳证据 https://github.com/{repo}/commit/{sha} |"])
+            upstream[repo, old] = sync.Pull(repo, old, login.lower(), "CLOSED")
+        original = ("afc76889bf7a1877707ae730fe589e132b29cd04", login)
+        rebased = ("d86800f3d39df865487a9ce007c00fa3f3c32698", login)
+        data = [
+            ((drop, 59), drop, proof("CLOSED", original, author=login)),
+            ((drop, 63), drop, proof("MERGED", original, ("follow-up", "maintainer"), author="maintainer")),
+            ((whisper, 124), whisper, proof("CLOSED", ("be6edf7111cf32540d76d739a816c8ff9bdf69c5", login),
+                                           author=login, changedFiles=2)),
+            ((whisper, 127), whisper, proof("MERGED", rebased, author="maintainer", changedFiles=2)),
+        ]
+        self.r.issue(issue("\n".join(rows), 45, login), [])
+        self.assertEqual(self.r.keys(), sorted(upstream))
+        files = [[file_change(430), file_change(223, "tests/test_app.py")],
+                 [file_change(432), file_change(357, "tests/test_app.py")]]
+        with patch.object(sync, "pull_data", return_value=data), patch.object(sync, "api", side_effect=files):
+            out, headline = sync.render(self.r, upstream, REPORT, HOME)
+        self.assertIn("2 份 PR", headline)
+        self.assertIn("2 份获采纳", headline)
+        self.assertIn("手动采纳（2）", out[sync.REPORT])
+        self.assertEqual({k for _, k in sync.last_known(out[sync.REPORT])}, set(upstream))
+        self.assertEqual(out["志愿者档案/mingtao-james.md"].count("手动采纳"), 2)
+        self.assertIn(f"{drop}/pull/63", out[sync.REPORT])
+        self.assertNotIn(f"{drop}/pull/63", out["志愿者档案/mingtao-james.md"])
+
+    def test_closed_event_recovers_an_original_without_registration_evidence(self):
+        original = proof("CLOSED", ("abc", "ann"))
+        other = proof("MERGED", ("abc", "ann"), author="bob")
+        original["timelineItems"] = {"nodes": [{"closer": {"number": 15, "repository": {
+            "nameWithOwner": "Org/Project"}}}]}
+        repo = {"isPrivate": False, "nameWithOwner": "Org/Project", "pullRequest": original}
+        self.r.issue(issue(), [])
+        with patch.object(sync, "api", side_effect=[
+            {"data": {"p0": repo}}, {"data": {"p0": repo, "p1": dict(repo, pullRequest=other)}},
+        ]):
+            _, total = sync.verify(self.r, sync.lookup(self.r.keys()), {})
+        self.assertEqual(total[KEY].state, "MANUAL")
+        self.assertEqual(len(total), 1)
+
+    def test_replacement_is_never_an_extra_claim_and_merge_wins(self):
+        line = f"采纳证据 | {URL.lower()}?ref=1 | {URL}3#discussion | {URL}3#issuecomment-42"
+        self.r.issue(issue(URL + "\n### 替代 PR 采纳证据\n" + line), [issue(line)])
+        self.r.issue(issue(line, 5), [])
+        self.assertEqual(self.r.keys(), [KEY])
+        self.assertEqual(self.r.people["ann"].replacements[KEY], {123})
+        with patch.object(sync, "api") as api:
+            _, total = sync.verify(self.r, live("MERGED"), {})
+            self.assertEqual(total[KEY].state, "MERGED")
+            _, total = sync.verify(self.r, live("CLOSED", "other"), {})
+            self.assertFalse(total)
+            api.assert_not_called()
+
+    def test_unverified_evidence_waits_for_review_and_curated_marker_resolves(self):
+        self.r.issue(issue(f"采纳证据 | {URL} | https://github.com/Other/Repo/pull/12 | "
+                           f"{URL}#issuecomment-1 <!-- manual-adoption -->"), [])
+        out, headline = sync.render(self.r, live("CLOSED"), REPORT, HOME)
+        self.assertIn("0 份获采纳", headline)
+        self.assertIn("采纳待核对（1）", out[sync.REPORT])
+        self.assertIn("待人工核对", out[sync.REPORT])
+        self.assertNotIn("Other/Repo", out[sync.REPORT])
+        self.profile(f"| {URL} | {URL}#issuecomment-1 <!-- manual-adoption --> |")
+        final, _ = sync.render(self.r, live("CLOSED"), out[sync.REPORT], HOME)
+        self.assertIn("手动采纳（1）", final[sync.REPORT])
+        self.assertNotIn("待人工核对", final[sync.REPORT])
+
+    def test_unrelated_or_incomplete_patches_are_not_proof(self):
+        other = ("org/project", 13)
+        original = live("CLOSED")[KEY]
+        before = proof("CLOSED", ("old", "ann"))
+        after = proof("MERGED", ("new", "ann"), author="bob")
+        for record in [proof("OPEN", ("old", "ann")), proof("MERGED", ("old", "bob")),
+                       dict(after, baseRefName="other"), dict(after, createdAt="2020"),
+                       dict(after, commits={"nodes": [], "totalCount": 21})]:
+            with self.subTest(record=record), patch.object(sync, "api") as api:
+                self.assertFalse(sync.matches_replacement(original, other, {KEY: before, other: record}))
+                api.assert_not_called()
+        change = file_change()
+        for bad in [[], [dict(change, patch=None)], [dict(change, filename="other.py")],
+                    [dict(change, additions=2)], [dict(change, patch=change["patch"] + " ")]]:
+            with self.subTest(files=bad), patch.object(sync, "api", side_effect=[[change], bad]):
+                self.assertFalse(sync.matches_replacement(original, other, {KEY: before, other: after}))
+
+    def test_same_number_different_repositories_and_opt_out(self):
+        second = URL.replace("Org/Project", "Org/Another")
+        self.r.issue(issue(f"{URL}\n采纳证据 | {second} | - | 待补\n### 希望怎样署名？\n不展示"), [])
+        pr = sync.Pull("Org/Another", 12, "ann", "CLOSED")
+        out, headline = sync.render(self.r, {**live("CLOSED"), pr.key: pr}, REPORT, HOME)
+        self.assertIn("2 份 PR", headline)
+        self.assertIn("| 2 | 0 | 0 | 0 | 1 | 1 |", out[sync.REPORT])
+        self.assertNotIn("待人工核对", out[sync.REPORT])
+        self.assertNotIn("Another", out[sync.REPORT])
+
+    def test_conflicting_registrations_and_comments_cannot_grant_credit(self):
+        other = URL + "3"
+        line = f"采纳证据 | {URL} | {other} | {other}#issuecomment-1"
+        self.r.issue(issue(URL), [issue(line, login="Bob")])
+        self.r.issue(issue(f"{URL}\n### 最想分享的一件事\n{line}", 4), [])
+        _, total = sync.verify(self.r, live("CLOSED"), {})
+        self.assertEqual(total[KEY].state, "CLOSED")
+        self.r.issue(issue(URL, 5), [issue(line), issue(line.replace(other, URL + "4"))])
+        with patch.object(sync, "api") as api:
+            out, _ = sync.render(self.r, live("CLOSED"), REPORT, HOME)
+            api.assert_not_called()
+        self.assertIn("采纳待核对（1）", out[sync.REPORT])
+        self.assertIn("[登记 #5]", out[sync.REPORT])
+        self.assertEqual(self.r.keys(), [KEY])
+
+    def test_automatic_adoption_is_idempotent_and_does_not_override_curated_records(self):
+        other = ("org/project", 13)
+        line = f"{URL} | https://github.com/org/project/pull/13 | -"
+        self.r.issue(issue(f"{URL}\n### 替代 PR 采纳证据\n{line}"), [])
+        self.r.issue(issue("采纳证据 | " + line, 9), [])
+        source = proof("CLOSED", ("abc", "ann"))
+        target = proof("MERGED", ("abc", "ann"), author="bob")
+        data = [(KEY, KEY[0], source), (other, other[0], target)]
+        with patch.object(sync, "pull_data", return_value=data):
+            out, _ = sync.render(self.r, live("CLOSED"), REPORT, HOME)
+            again, _ = sync.render(self.r, live("CLOSED"), out[sync.REPORT], out["README.md"])
+        self.assertEqual(out, again)
+        self.assertEqual(out["志愿者档案/ann.md"].count(URL), 1)
+        self.assertIn("手动采纳（1）", out[sync.REPORT])
+        self.profile(f"| {URL} | {URL}#issuecomment-1 <!-- manual-adoption --> |")
+        with patch.object(sync, "api") as api:
+            _, total = sync.verify(self.r, live("CLOSED"), {})
+            api.assert_not_called()
+        self.assertEqual(total[KEY].state, "MANUAL")
+
+    def test_incomplete_or_reused_replacement_does_not_grant_extra_credit(self):
+        second, other = ("org/project", 13), ("org/project", 14)
+        both = {**live("CLOSED"), second: sync.Pull("Org/Project", 13, "ann", "CLOSED")}
+        source = proof("CLOSED", ("abc", "ann"))
+        target = proof("MERGED", ("abc", "ann"), author="bob")
+        data = [(key, key[0], source) for key in both] + [(other, other[0], target)]
+        with patch.object(sync, "pull_data", return_value=data):
+            self.assertFalse(sync.check_replacements({KEY: {14}, second: {14}}, both))
+            target["commits"]["totalCount"] = 21
+            self.assertFalse(sync.check_replacements({KEY: {14}}, both))
+            target["commits"]["totalCount"] = 1
+            both[other] = sync.Pull("Org/Project", 14, "ann", "MERGED")
+            self.assertFalse(sync.check_replacements({KEY: {14}}, both))
+
+    def test_evidence_graphql_failures_do_not_stop_other_repositories_or_base_stats(self):
+        for error in (RuntimeError("query failed"), subprocess.TimeoutExpired("gh", 10)):
+            repo = "org/another"
+            second = sync.Pull(repo, 12, "ann", "CLOSED", 13)
+            first = sync.Pull("Org/Project", 12, "ann", "CLOSED", 13)
+            merged = sync.Pull("Org/Project", 17, "ann", "MERGED")
+            r = sync.Registry()
+            r.issue(issue(f"{URL}\n{URL.replace('Project', 'Another')}\n{URL[:-2]}17"), [])
+
+            def evidence(keys, fields):
+                if second.key in keys:
+                    raise error
+                return [(k, k[0], proof("CLOSED" if k == KEY else "MERGED", ("abc", "ann"))) for k in keys]
+
+            with self.subTest(error=error), patch.object(sync, "pull_data", side_effect=evidence):
+                upstream = {p.key: p for p in (first, second, merged)}
+                _, total = sync.verify(r, upstream, {})
+                self.assertEqual({k: p.state for k, p in total.items()},
+                                 {KEY: "MANUAL", second.key: "PENDING", merged.key: "MERGED"})
+
+    def test_failed_evidence_batch_does_not_skip_later_batches_in_same_repository(self):
+        originals = [(KEY[0], n) for n in range(1, 30, 2)]
+        total = {k: sync.Pull(k[0], k[1], "ann", "CLOSED") for k in originals}
+        candidates = {k: {k[1] + 1} for k in originals}
+
+        def evidence(keys, fields):
+            if originals[0] in keys:
+                raise RuntimeError("batch unavailable")
+            return [(k, k[0], proof("CLOSED" if k in total else "MERGED", ("abc", "ann"))) for k in keys]
+
+        with patch.object(sync, "pull_data", side_effect=evidence):
+            result = sync.check_replacements(candidates, total)
+        self.assertNotIn(originals[0], result)
+        self.assertIn(originals[-1], result)
+
+    def test_replacement_outages_keep_only_matching_verified_evidence_and_recheck(self):
+        other = (KEY[0], 13)
+        data = [(KEY, KEY[0], proof("CLOSED", ("old", "ann"))),
+                (other, KEY[0], proof("MERGED", ("new", "ann"), author="bob"))]
+
+        def refresh(report, files, number=13, graphql=None):
+            r = sync.Registry()
+            evidence = f"采纳证据 | {URL} | https://github.com/org/project/pull/{number} | -"
+            r.issue(issue(URL + "\n" + evidence), [issue(evidence)])
+            r.issue(issue(evidence, 9), [])
+            with patch.object(sync, "pull_data", return_value=data, side_effect=graphql), \
+                    patch.object(sync, "api", side_effect=files):
+                out, headline = sync.render(r, live("CLOSED"), report, HOME)
+            self.assertIn("1 份 PR", headline)
+            self.assertEqual(out["志愿者档案/ann.md"].count(URL), 1)
+            self.assertEqual(set(sync.last_known(out[sync.REPORT])), {("ann", KEY)})
+            return out[sync.REPORT]
+
+        valid = refresh(REPORT, [[file_change()], [file_change(50)]])
+        self.assertIn("手动采纳（1）", valid)
+        timeout = subprocess.TimeoutExpired("gh", 10)
+        failed = refresh(valid, [[file_change()], RuntimeError("REST unavailable")])
+        again = refresh(failed, None, graphql=timeout)
+        for report in (failed, again):
+            self.assertIn("手动采纳（1）", report)
+            self.assertIn("保留上次已核实的采纳", report)
+            self.assertIn("[#13](https://github.com/org/project/pull/13)", report)
+            self.assertIn("1 份获采纳", report)
+        first = refresh(REPORT, timeout)
+        changed = refresh(valid, None, number=15, graphql=timeout)
+        unlinked = refresh(valid.replace("### 已核实的替代 PR", "### 待人工核对"), timeout)
+        conflict = refresh(again, [[file_change()], [file_change(name="other.py")]])
+        for report in (first, changed, unlinked, conflict):
+            self.assertIn("采纳待核对（1）", report)
+            self.assertIn("0 份获采纳", report)
+            self.assertNotIn("### 已核实的替代 PR", report)
+        self.assertEqual(refresh(conflict, [[file_change()], [file_change(50)]]), valid)
+
+    def test_outage_evidence_survives_base_unavailability_but_cannot_transfer_between_users(self):
+        self.r.issue(issue(f"采纳证据 | {URL} | {URL}3 | -"), [])
+        data = [(key, KEY[0], proof(state, ("abc", "ann")))
+                for key, state in ((KEY, "CLOSED"), ((KEY[0], 123), "MERGED"))]
+        with patch.object(sync, "pull_data", return_value=data):
+            out, _ = sync.render(self.r, live("CLOSED"), REPORT, HOME)
+        missing, _ = sync.render(self.r, {}, out[sync.REPORT], HOME)
+        self.assertIn("[#123](https://github.com/org/project/pull/123)", missing[sync.REPORT])
+        other = sync.Registry()
+        other.issue(issue(f"采纳证据 | {URL} | {URL}3 | -", login="Bob"), [])
+        with patch.object(sync, "pull_data", side_effect=RuntimeError("query failed")):
+            changed, _ = sync.render(other, live("CLOSED", "bob"), missing[sync.REPORT], HOME)
+        self.assertIn("采纳待核对（1）", changed[sync.REPORT])
+        self.assertNotIn("### 已核实的替代 PR", changed[sync.REPORT])
 
     def test_rename_old_and_new_urls(self):
         self.r.issue(issue(URL + "\n" + URL.replace("Org/", "New/")), [])
@@ -354,7 +608,7 @@ class RegistryTests(unittest.TestCase):
 
     def test_graphql_partial_data_and_private_repo(self):
         valid = {"isPrivate": False, "nameWithOwner": "Org/Project",
-                 "pullRequest": {"author": {"login": "Ann"}, "state": "OPEN"}}
+                 "pullRequest": {"author": {"login": "Ann"}, "state": "OPEN", "timelineItems": {"nodes": []}}}
         with patch.object(sync, "api", return_value={
             "data": {"p0": valid, "p1": None, "p2": dict(valid, isPrivate=True)},
             "errors": [{"type": "NOT_FOUND", "path": ["p1"]}],
